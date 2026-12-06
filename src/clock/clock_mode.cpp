@@ -52,6 +52,7 @@ static bool online = false;        // this wake goes online
 static bool toggled = false;       // the touch bar switched the layout this wake
 static bool was_on_screen = false; // the clock was on the panel when the online wake started
 static bool drawn_over_image = false;
+static bool drew = false;          // the clock drew itself this wake
 
 static void load(void) {
   if (loaded) return;
@@ -93,6 +94,7 @@ static void remember(uint32_t minute, const ClockFace &face) {
   rtc.layout = layout;
   rtc.face = face;
   rtc.shown_minute = minute;
+  drew = true;
 }
 
 // Brings the clock on the panel to the current minute, with as little drawing as it can
@@ -236,6 +238,18 @@ bool clock_handle_touch(int intent, bool held) {
 
 uint64_t clock_sleep_us(void) {
   load();
+  // A touch wake that ends without the clock drawing (e.g. the menu closed by itself, the tutorial
+  // or the lock prompt) may have left something else on the panel
+  const bool touch_wake = wakeup_reason == ESP_SLEEP_WAKEUP_EXT0 || wakeup_reason == ESP_SLEEP_WAKEUP_EXT1 ||
+                          wakeup_reason == ESP_SLEEP_WAKEUP_GPIO;
+  if (touch_wake && !drew) {
+    Log_info("Clock: a touch wake drew over the clock - drawing it all again next time");
+    rtc.on_screen = false;
+    if (layout == CLOCK_LAYOUT_QUAD) {
+      rtc.last_online = 0; // the whole screen needs the server's image again
+      DisplayedImage::cover();
+    }
+  }
   struct timeval tv;
   gettimeofday(&tv, nullptr);
   const uint64_t now_us = (uint64_t)tv.tv_sec * 1000000ULL + tv.tv_usec;
