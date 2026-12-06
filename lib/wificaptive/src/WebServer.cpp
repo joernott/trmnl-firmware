@@ -124,6 +124,9 @@ void setUpWebserver(AsyncWebServer &server, const IPAddress &localIP, WifiOperat
     doc["api_url"] = prefs.getString("api_url", "");
     doc["hostname"] = prefs.getString("hostname", "");
     doc["ntp_server"] = prefs.getString("ntp_server", "");
+#ifdef CLOCK_MODE
+    doc["clock_tz"] = prefs.getString("clock_tz", "");
+#endif
     prefs.end();
     doc["verbose_logging"] = read_verbose_logging();
     sendJson(request, 200, doc);
@@ -163,6 +166,15 @@ void setUpWebserver(AsyncWebServer &server, const IPAddress &localIP, WifiOperat
         saveDeviceSetting("ntp_server", ntpServer);
         Log_info("WebServer: Saved NTP server: %s", ntpServer.c_str());
       }
+
+#ifdef CLOCK_MODE
+      if (data["clockTz"].is<String>()) {
+        String tz = data["clockTz"].as<String>();
+        tz.trim();
+        saveDeviceSetting("clock_tz", tz);
+        Log_info("WebServer: Saved clock timezone: %s", tz.c_str());
+      }
+#endif
 
       doc["saved"] = true;
       sendJson(request, 200, doc);

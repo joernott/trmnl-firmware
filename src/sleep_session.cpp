@@ -17,6 +17,10 @@
 #include <status_screens.h>
 #include <trmnl_log.h>
 
+#ifdef CLOCK_MODE
+#include <clock_mode.h>
+#endif
+
 #include "driver/gpio.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -40,7 +44,11 @@ RTC_DATA_ATTR static uint64_t next_timer_wake_rtc_us = 0;
 
 // The refresh interval, or (keep_timer) the time left on the last sleep's timer
 static uint64_t timerSleepUs([[maybe_unused]] bool keep_timer) {
+#ifdef CLOCK_MODE
+  uint64_t sleep_us = clock_sleep_us(); // the next minute, not the server's refresh rate
+#else
   uint64_t sleep_us = (uint64_t)refreshInterval.seconds() * SLEEP_uS_TO_S_FACTOR;
+#endif
 #ifdef BOARD_TRMNL_X
   const uint64_t now = esp_rtc_get_time_us();
   if (keep_timer && next_timer_wake_rtc_us != 0) {

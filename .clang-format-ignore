@@ -14,3 +14,4 @@ src/logo_medium.h
 src/logo_small.h
 src/wifi_connect_qr.h
 src/wifi_failed_qr.h
+src/clock/clock_digits_data.h

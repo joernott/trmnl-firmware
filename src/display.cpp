@@ -20,6 +20,9 @@
 #include "config.h"
 #include "displayed_image.h"
 #include "messages.h"
+#ifdef CLOCK_MODE
+#include <clock_mode.h>
+#endif
 #ifdef PARALLEL_EPD
 FASTEPD bbep;
 #else
@@ -556,6 +559,9 @@ void display_show_image(uint8_t *image_buffer, int data_size, bool bWait, bool b
   if (!draw_image(image_buffer, data_size, &iRefreshMode, &bAlloc)) {
     return;
   }
+#ifdef CLOCK_MODE
+  if (bWait) clock_draw_over_image(); // not over the loading logo
+#endif
   Log_info("Display refresh start");
   save_temp_profile_from_api();
   save_missing_clock_fix_from_api();

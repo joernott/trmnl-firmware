@@ -19,6 +19,10 @@
 #include "sleep_session.h"
 #include "touchbar_gesture.h"
 
+#ifdef CLOCK_MODE
+#include <clock_mode.h>
+#endif
+
 // Touchbar indicator to redraw after a full-refresh (e.g. logo screen)
 static touchbar_side_t pending_indicator_side = TOUCHBAR_LEFT;
 static bool has_pending_indicator = false;
@@ -161,6 +165,9 @@ static bool dispatch_touchbar_intent(const touchbar_resolution_t &resolved) {
     menu_open_tutorial(touchbar_menu_controls);
     return true;
   }
+#ifdef CLOCK_MODE
+  if (clock_handle_touch((int)resolved.intent, resolved.held)) return true; // middle hold: switch the layout
+#endif
   if (resolved.intent != touchbar_intent_t::NONE) stay_awake_for_touchbar = true;
   has_pending_indicator = false;
   switch (resolved.intent) {

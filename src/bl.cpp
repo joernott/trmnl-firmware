@@ -13,6 +13,10 @@
 #include <wake_init.h>
 #include <wifi_session.h>
 
+#ifdef CLOCK_MODE
+#include <clock_mode.h>
+#endif
+
 #ifdef BOARD_TRMNL_X
 #include <WifiCaptive.h>
 #include <panel_power_check.h>
@@ -28,7 +32,9 @@ static void showScreen(bool should_show_error_now) {
   submitStoredLogs();
   showFriendlyIdIfUnregistered(request_result);
   resetIfRequested(request_result);
-  updateFirmwareIfDue();
+#if !defined(CLOCK_MODE) || defined(CLOCK_ALLOW_SERVER_OTA)
+  updateFirmwareIfDue(); // a server pushing the official firmware would replace the clock
+#endif
   showRequestResult(request_result);
 }
 
@@ -44,7 +50,12 @@ void bl_init(void) {
   WakeContext wake = readWakeContext();
   openPreferences();
   startBoardHardware(wake, init_time);
+#ifdef CLOCK_MODE
+  clock_wake(wake); // wakes without network end here
+  if (wake.reason != ESP_SLEEP_WAKEUP_TIMER && !wake.gpio) showWakeLogo();
+#else
   if (wake.reason != ESP_SLEEP_WAKEUP_TIMER) showWakeLogo();
+#endif
   logVersions();
 #ifdef BOARD_TRMNL_X
   // Warehouse and returns: power on or reset the X near this network (by default the OG QA's
@@ -57,15 +68,25 @@ void bl_init(void) {
 #endif
 
   wifiSessionConnect(wake.showErrorsNow);
+#ifdef CLOCK_MODE
+  clock_before_time_sync();
+#endif
   updateTimeSinceSleep();
   ensureDeviceSetUp(); // may sleep
   submitStoredLogs();
   log_retry = true;
 
   // OTA checking, image checking and drawing
+#ifdef CLOCK_MODE
+  if (clock_fetches_screen()) showScreen(wake.showErrorsNow);
+#else
   showScreen(wake.showErrorsNow);
+#endif
 #ifdef BOARD_TRMNL_X
   touchbar_stay_awake([] { showScreen(true); });
+#endif
+#ifdef CLOCK_MODE
+  clock_finish_wake();
 #endif
 
   // display go to sleep
