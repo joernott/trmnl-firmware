@@ -106,6 +106,21 @@ Everything else is new: `src/clock/`, `include/clock_mode.h`,
 `lib/trmnl/*/clock_logic.*`, `test/test_clock_logic/`, `clock.ini`,
 `sdkconfigs/sdkconfig.TRMNL_X_CLOCK`, `assets/clock/`, `scripts/clock/`.
 
+## Releases
+
+A clock release is tagged `<upstream tag>-clock-<clock version>`, e.g.
+`v1.8.20-clock-0.1.0`: the upstream release it is built on, then the clock's
+own semantic version. After merging a new upstream release, tag again with the
+new upstream tag and the clock version bumped as its changes warrant:
+
+```sh
+git tag -a v1.8.21-clock-0.1.1 -m "Clock 0.1.1 on upstream v1.8.21"
+git push origin v1.8.21-clock-0.1.1
+```
+
+The device still reports the upstream firmware version (from `include/config.h`)
+with the commit hash, so a server sees which upstream release it runs.
+
 ## How it works
 
 - **State across deep sleep.** RTC memory holds what is on the panel: the
