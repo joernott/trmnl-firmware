@@ -1,10 +1,12 @@
 #ifdef CLOCK_MODE
 
 #include <Arduino.h>
+#include <battery.h>
 #include <clock_logic.h>
 #include <clock_mode.h>
 #include <display.h>
 #include <globals.h>
+#include <power.h>
 #include <sleep_session.h>
 #include <sys/time.h>
 #include <time.h>
@@ -29,7 +31,12 @@
 // The full screen clock flashes once an hour against ghosting (the quadrant one with every new image)
 #define CLOCK_FULL_REFRESH_S 3600
 
-#define CLOCK_RTC_MAGIC 0xC10C0001
+#define CLOCK_RTC_MAGIC 0xC10C0002
+
+// What the battery corner shows (ClockRtcState::battery): a charge level of 0-100 % or one of these
+#define CLOCK_BATTERY_HIDDEN  255
+#define CLOCK_BATTERY_USB     254 // the charging icon
+#define CLOCK_BATTERY_UNKNOWN 253 // the empty battery with a cross
 
 // What is on the panel, kept through deep sleep
 struct ClockRtcState {
@@ -41,11 +48,15 @@ struct ClockRtcState {
   uint32_t last_online;  // the minute the last online wake was for
   uint32_t wake_target;  // the minute the sleep woke up for
   uint32_t lead_ms;      // how long from waking to the drawn minute
+  uint8_t theme;         // ClockTheme of the digits on the panel
+  uint8_t battery;       // what the battery corner shows (CLOCK_BATTERY_*)
 };
 RTC_DATA_ATTR static ClockRtcState rtc;
 
 static bool loaded = false;
 static ClockLayoutMode layout = CLOCK_LAYOUT_FULL; // from the preferences
+static ClockTheme theme = CLOCK_THEME_DARK;        // from the preferences
+static bool battery_on = false;                    // from the preferences
 static String tz;
 static uint32_t target_minute = 0; // the minute this wake is for
 static bool online = false;        // this wake goes online
@@ -53,6 +64,7 @@ static bool toggled = false;       // the touch bar switched the layout this wak
 static bool was_on_screen = false; // the clock was on the panel when the online wake started
 static bool drawn_over_image = false;
 static bool drew = false;          // the clock drew itself this wake
+static bool touch_kept_panel = false; // the touch that woke the device was the clock's: nothing else drew
 
 static void load(void) {
   if (loaded) return;
@@ -61,12 +73,27 @@ static void load(void) {
     memset(&rtc, 0, sizeof(rtc));
     rtc.magic = CLOCK_RTC_MAGIC;
     rtc.lead_ms = CLOCK_LEAD_DEFAULT_MS;
+    rtc.battery = CLOCK_BATTERY_HIDDEN;
   }
   layout = preferences.getUChar(PREFERENCES_CLOCK_LAYOUT, CLOCK_LAYOUT_FULL) == CLOCK_LAYOUT_QUAD ? CLOCK_LAYOUT_QUAD
                                                                                                    : CLOCK_LAYOUT_FULL;
+  theme = preferences.getUChar(PREFERENCES_CLOCK_THEME, CLOCK_THEME_DARK) == CLOCK_THEME_LIGHT ? CLOCK_THEME_LIGHT
+                                                                                              : CLOCK_THEME_DARK;
+  battery_on = preferences.getBool(PREFERENCES_CLOCK_BATTERY, false);
+  clock_render_set_style(theme, battery_on);
   tz = preferences.getString(PREFERENCES_CLOCK_TZ, "");
   if (tz.length() == 0) tz = CLOCK_DEFAULT_TZ;
-  Log_info("Clock: layout %s, TZ %s", layout == CLOCK_LAYOUT_QUAD ? "quadrant" : "full screen", tz.c_str());
+  Log_info("Clock: layout %s, %s theme, battery icon %s, TZ %s", layout == CLOCK_LAYOUT_QUAD ? "quadrant" : "full screen",
+           theme == CLOCK_THEME_LIGHT ? "light" : "dark", battery_on ? "on" : "off", tz.c_str());
+}
+
+// What the battery corner should show now (the fuel gauge was read early in the wake)
+static uint8_t battery_state(void) {
+  if (!battery_on) return CLOCK_BATTERY_HIDDEN;
+  if (power().usbStatus() == UsbStatus::CONNECTED) return CLOCK_BATTERY_USB;
+  const int soc = battery().readSoc();
+  if (soc < 0) return CLOCK_BATTERY_UNKNOWN;
+  return soc >= 97 ? 100 : (uint8_t)soc; // as display_draw_battery_icon draws it
 }
 
 static uint32_t now_epoch(void) { return (uint32_t)time(nullptr); }
@@ -92,6 +119,7 @@ static ClockFace face_for(uint32_t minute) {
 static void remember(uint32_t minute, const ClockFace &face) {
   rtc.on_screen = true;
   rtc.layout = layout;
+  rtc.theme = theme;
   rtc.face = face;
   rtc.shown_minute = minute;
   drew = true;
@@ -101,20 +129,36 @@ static void remember(uint32_t minute, const ClockFace &face) {
 static void update_panel(bool panel_known) {
   const uint32_t minute = current_minute();
   const ClockFace face = face_for(minute);
+  const uint8_t battery = battery_state();
   bool ok;
+  bool repainted = true; // the battery corner too
   if (!panel_known || !rtc.on_screen || rtc.layout != layout) {
     Log_info("Clock: redrawing (%s)", layout == CLOCK_LAYOUT_QUAD ? "quadrant" : "full screen");
     ok = layout == CLOCK_LAYOUT_QUAD ? clock_render_area(layout, face) : clock_render_full(layout, face);
+  } else if (rtc.theme != theme) {
+    Log_info("Clock: switching to the %s theme", theme == CLOCK_THEME_LIGHT ? "light" : "dark");
+    ok = clock_render_area(layout, face); // every pixel of the area, without a flash
   } else if (layout == CLOCK_LAYOUT_FULL && minute != rtc.shown_minute && minute % CLOCK_FULL_REFRESH_S == 0) {
     Log_info("Clock: hourly full refresh");
     ok = clock_render_full(layout, face);
   } else {
     ok = clock_render_partial(layout, rtc.face, face);
+    repainted = false;
   }
-  if (ok) {
-    remember(minute, face);
-  } else {
+  if (!ok) {
     rtc.on_screen = false; // draw it all again next time
+    return;
+  }
+  remember(minute, face);
+  if (repainted) {
+    rtc.battery = battery;
+  } else if (rtc.battery != battery) {
+    Log_info("Clock: battery corner %u -> %u", rtc.battery, battery);
+    if (clock_render_battery(layout, battery != CLOCK_BATTERY_HIDDEN)) {
+      rtc.battery = battery;
+    } else {
+      rtc.on_screen = false;
+    }
   }
 }
 
@@ -169,7 +213,7 @@ void clock_wake(const WakeContext &wake) {
     const uint32_t ready_ms = millis();
     wait_for_minute(CLOCK_UPDATE_MS);
     // A touch may have opened the menu over the clock: then draw it all again
-    update_panel(!wake.gpio);
+    update_panel(!wake.gpio || touch_kept_panel);
     learn_lead(ready_ms);
     sleep_now();
   }
@@ -215,6 +259,7 @@ void clock_draw_over_image(void) {
   // in the frame buffer's own bit depth (full screen: all white): the image's refresh shows it
   clock_render_face(layout, face, 0x1f, true);
   remember(minute, face);
+  rtc.battery = CLOCK_BATTERY_HIDDEN; // the white area covered it: clock_finish_wake draws it
   drawn_over_image = true;
 }
 
@@ -230,8 +275,21 @@ bool clock_handle_touch(int intent, bool held) {
     Log_info("Clock: switched to the %s layout", layout == CLOCK_LAYOUT_QUAD ? "quadrant" : "full screen");
     return true;
   }
-  // Full screen has no images to page through
-  if (layout == CLOCK_LAYOUT_FULL && (i == touchbar_intent_t::BACK || i == touchbar_intent_t::NEXT)) return true;
+  // Full screen has no images to page through: a left tap switches the theme, a right tap the battery icon
+  if (layout == CLOCK_LAYOUT_FULL && (i == touchbar_intent_t::BACK || i == touchbar_intent_t::NEXT)) {
+    if (i == touchbar_intent_t::BACK && !held) {
+      theme = theme == CLOCK_THEME_LIGHT ? CLOCK_THEME_DARK : CLOCK_THEME_LIGHT;
+      preferences.putUChar(PREFERENCES_CLOCK_THEME, theme);
+      Log_info("Clock: switched to the %s theme", theme == CLOCK_THEME_LIGHT ? "light" : "dark");
+    } else if (i == touchbar_intent_t::NEXT && !held) {
+      battery_on = !battery_on;
+      preferences.putBool(PREFERENCES_CLOCK_BATTERY, battery_on);
+      Log_info("Clock: battery icon %s", battery_on ? "on" : "off");
+    }
+    clock_render_set_style(theme, battery_on);
+    touch_kept_panel = true;
+    return true;
+  }
 #endif
   return false;
 }

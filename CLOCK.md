@@ -16,9 +16,17 @@ firmware unchanged.
     that image.
 - **Switching layouts:** hold the middle of the touch bar. The layout is saved,
   so it survives a restart.
-- **Full screen layout:** a left or right tap does nothing, because there are no
-  images to page through. Once an hour the clock gets a full (flashing) refresh
-  to clear ghosting. In the quadrant layout, each new image does this.
+- **Full screen layout:** there are no images to page through, so the left and
+  right taps have other uses:
+  - **Left tap:** switches between dark cards (white digits on black) and light
+    cards (black digits on white).
+  - **Right tap:** shows or hides a battery icon in the top right corner of the
+    clock (the charging icon while on USB power).
+
+  Both settings are saved and apply to the quadrant layout too, where the taps
+  page through the server's images as usual. Once an hour the full screen clock
+  gets a full (flashing) refresh to clear ghosting. In the quadrant layout, each
+  new image does this.
 - **Menu:** a middle tap opens the upstream menu, as usual.
 
 The time is shown as `HH:MM`, 24-hour, with a leading zero.
@@ -46,23 +54,31 @@ To open the portal, choose **Settings → Wi-Fi & Settings** in the touch bar me
 ## Digit graphics
 
 The clock draws pre-rendered graphics, one per character, and does not draw
-text with a font. The graphics are 1-bit PNGs in
-[assets/clock/full](assets/clock/full) (380 × 444 px) and
-[assets/clock/quad](assets/clock/quad) (190 × 223 px). They are compiled into
-the firmware, so a minute's update reads them from flash and never needs the
+text with a font. The graphics are 1-bit PNGs, one set per theme and layout:
+`assets/clock/<dark|light>/full` (434 × 641 px) and
+`assets/clock/<dark|light>/quad` (217 × 323 px). They are compiled into the
+firmware, so a minute's update reads them from flash and never needs the
 network.
+
+The default graphics are flip clock cards in
+[Inter Display](https://rsms.me/inter/) Bold, like the TRMNL Flip Clock recipe:
+a rounded card in a gray 3D border with a shadow, and a two-tone seam across
+the middle. There is no colon. The panel's minute updates are 1-bit, so the
+grays are fine dot patterns (ordered dithering).
 
 To change the look, either draw new PNGs or render them from any font. Then
 embed them and rebuild:
 
 ```sh
-python scripts/clock/clock_digits.py render --font path/to/font.ttf   # or edit the PNGs by hand
-python scripts/clock/clock_digits.py embed                            # writes src/clock/clock_digits_data.h
+python scripts/clock/clock_digits.py render --font InterDisplay-Bold.ttf                       # dark
+python scripts/clock/clock_digits.py render --font InterDisplay-Bold.ttf --style flip-3d-light # light
+python scripts/clock/clock_digits.py preview --dir assets/clock/light --out /tmp               # optional
+python scripts/clock/clock_digits.py embed   # writes src/clock/clock_digits_data.h
 ```
 
-Within a size, all ten digits must have the same width and height. The colon
-can be narrower, but must have the same height. The default graphics are DejaVu
-Sans Condensed Bold.
+`render --style plain` draws plain digits with a colon instead. Within a size,
+all ten digits must have the same width and height. The colon can be narrower,
+but must have the same height.
 
 ## Build and flash
 
@@ -74,6 +90,9 @@ pio test -e native                        # host tests, includes test/test_clock
 Use PlatformIO 6.1.19 (`pip install platformio==6.1.19`, as upstream's CI does) on
 Python 3.10–3.13. PlatformIO 6.2 ships a SCons that this ESP32 platform cannot use yet.
 Serial logs: turn on verbose logging in the setup portal (Advanced → Diagnostics).
+
+After flashing, press the reset button: the reset at the end of the upload can leave
+the device on the boot screen.
 
 ## Keeping up with upstream
 
@@ -124,8 +143,10 @@ with the commit hash, so a server sees which upstream release it runs.
 ## How it works
 
 - **State across deep sleep.** RTC memory holds what is on the panel: the
-  layout, the time shown, the last online wake, and how long a wake takes to
-  draw.
+  layout, the theme, the time shown, the battery icon's state, the last online
+  wake, and how long a wake takes to draw.
+- **Battery icon.** The fuel gauge is read on every wake. When the charge level
+  or the USB power changes, only the icon's corner is updated.
 - **Minute updates.** The clock draws the old digits into FastEPD's previous
   frame and the new ones into the current frame. Then
   `partialUpdate(first_row, last_row)` drives only the pixels that differ. No

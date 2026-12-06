@@ -11,6 +11,13 @@ struct ClockDigitSet {
   size_t len[11];
 };
 
+// The digit sets to draw with: white on black cards or black on white ones
+enum ClockTheme : uint8_t { CLOCK_THEME_DARK = 0, CLOCK_THEME_LIGHT = 1 };
+
+// The theme of the digits drawn from now on, and whether the repaints (clock_render_area and
+// clock_render_full) draw the battery icon in the top right corner of the clock area
+void clock_render_set_style(ClockTheme theme, bool battery);
+
 // The layout of the clock for a layout mode on this panel
 ClockLayout clock_render_layout(ClockLayoutMode mode);
 
@@ -26,3 +33,6 @@ bool clock_render_area(ClockLayoutMode mode, const ClockFace &face);
 
 // Shows only the clock, white around it, with a full (flashing) refresh that clears ghosting
 bool clock_render_full(ClockLayoutMode mode, const ClockFace &face);
+
+// Shows the battery icon (or white, without `show`) by a partial update of its corner only
+bool clock_render_battery(ClockLayoutMode mode, bool show);

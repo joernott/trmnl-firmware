@@ -3,6 +3,7 @@
 #include "clock_render.h"
 
 #include <PNGdec.h>
+#include <display_widgets.h>
 #include <epd_driver.h>
 #include <string.h>
 #include <trmnl_log.h>
@@ -15,8 +16,16 @@
 #error "CLOCK_MODE draws with FastEPD's partial updates (TRMNL X)"
 #endif
 
+static ClockTheme style_theme = CLOCK_THEME_DARK;
+static bool style_battery = false;
+
+void clock_render_set_style(ClockTheme theme, bool battery) {
+  style_theme = theme == CLOCK_THEME_LIGHT ? CLOCK_THEME_LIGHT : CLOCK_THEME_DARK;
+  style_battery = battery;
+}
+
 static const ClockDigitSet &digit_set(ClockLayoutMode mode) {
-  return mode == CLOCK_LAYOUT_QUAD ? clock_digits_quad : clock_digits_full;
+  return *clock_digit_sets[style_theme][mode == CLOCK_LAYOUT_QUAD ? 1 : 0];
 }
 
 ClockLayout clock_render_layout(ClockLayoutMode mode) {
@@ -124,13 +133,23 @@ bool clock_render_partial(ClockLayoutMode mode, const ClockFace &old_face, const
   return partial_rows(first, last);
 }
 
-bool clock_render_area(ClockLayoutMode mode, const ClockFace &face) {
-  const ClockLayout layout = clock_render_layout(mode);
-  const ClockRect &a = layout.area;
-  start_1bit_frames();
-  clock_render_face(mode, face, 0x1f, true);
-  copy_to_previous();
-  // The previous frame the inverse of the new one in the area: the update drives every pixel there
+// The battery icon's place: the top right corner of the clock area, where the upstream screens have it
+static ClockRect battery_rect(ClockLayoutMode mode) {
+  const ClockRect a = clock_render_layout(mode).area;
+  return {a.x + a.w - DISPLAY_BATTERY_ICON_MARGIN - DISPLAY_BATTERY_ICON_W, a.y + DISPLAY_BATTERY_ICON_MARGIN,
+          DISPLAY_BATTERY_ICON_W, DISPLAY_BATTERY_ICON_H};
+}
+
+// The icon in the 1-bit frame, when the style has it
+static void draw_battery(ClockLayoutMode mode) {
+  if (!style_battery) return;
+  const ClockRect r = battery_rect(mode);
+  display_draw_battery_icon(r.x, r.y);
+}
+
+// The previous frame the inverse of the new one in `a`: a partial update then drives every pixel there,
+// whatever the panel shows
+static void invert_previous(const ClockRect &a) {
   const int pitch = bbep.width() / 8;
   uint8_t *prev = bbep.previousBuffer();
   const int x0 = a.x / 8, x1 = (a.x + a.w + 7) / 8;
@@ -139,13 +158,32 @@ bool clock_render_area(ClockLayoutMode mode, const ClockFace &face) {
     for (int x = x0; x < x1 && x < pitch; x++)
       row[x] ^= 0xff;
   }
+}
+
+bool clock_render_area(ClockLayoutMode mode, const ClockFace &face) {
+  const ClockRect a = clock_render_layout(mode).area;
+  start_1bit_frames();
+  clock_render_face(mode, face, 0x1f, true);
+  draw_battery(mode);
+  copy_to_previous();
+  invert_previous(a);
   return partial_rows(a.y, a.y + a.h - 1);
+}
+
+bool clock_render_battery(ClockLayoutMode mode, bool show) {
+  const ClockRect r = battery_rect(mode);
+  start_1bit_frames();
+  if (show) display_draw_battery_icon(r.x, r.y);
+  copy_to_previous();
+  invert_previous(r);
+  return partial_rows(r.y, r.y + r.h - 1);
 }
 
 bool clock_render_full(ClockLayoutMode mode, const ClockFace &face) {
   bbep.setMode(BB_MODE_1BPP);
   bbep.fillScreen(BBEP_WHITE);
   clock_render_face(mode, face, 0x1f, true);
+  draw_battery(mode);
   int rc = bbep.einkPower(1);
   if (rc == BBEP_SUCCESS) rc = bbep.fullUpdate(CLEAR_FAST, false);
   if (rc != BBEP_SUCCESS) Log_error("Clock: full update failed (%d)", rc);

@@ -16,8 +16,10 @@
 #define CLOCK_DEFAULT_TZ "CET-1CEST,M3.5.0,M10.5.0/3" // Europe/Berlin
 #endif
 
-#define PREFERENCES_CLOCK_LAYOUT "clock_layout"
-#define PREFERENCES_CLOCK_TZ     "clock_tz"
+#define PREFERENCES_CLOCK_LAYOUT  "clock_layout"
+#define PREFERENCES_CLOCK_TZ      "clock_tz"
+#define PREFERENCES_CLOCK_THEME   "clock_theme"   // ClockTheme: 0 dark, 1 light
+#define PREFERENCES_CLOCK_BATTERY "clock_battery" // bool: the battery icon in the clock area
 
 // After the board hardware started (bl_init): wakes that need no network end here, in deep sleep
 void clock_wake(const WakeContext &wake);

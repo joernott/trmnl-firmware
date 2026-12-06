@@ -2,17 +2,19 @@
 """Digit graphics for the clock firmware (CLOCK_MODE).
 
 The clock draws the time from pre-rendered graphics: one image per character
-("0"-"9" and ":") for each layout size. The images live as 1-bit PNG files in
-assets/clock/<size>/ so they can be replaced with any artwork, and are embedded
-into the firmware as src/clock/clock_digits_data.h.
+("0"-"9" and ":") for each layout size, in two themes the device switches
+between: dark and light. The images live as 1-bit PNG files in
+assets/clock/<theme>/<size>/ so they can be replaced with any artwork, and are
+embedded into the firmware as src/clock/clock_digits_data.h.
 
   render   draws the PNGs from a TrueType font, plain or as flip clock cards
   embed    turns the PNGs into the C header
   preview  shows a set of PNGs as the panel would, full screen and in the quadrant
 
-    python scripts/clock/clock_digits.py render --font C:/Windows/Fonts/DejaVuSansCondensed-Bold.ttf
-    python scripts/clock/clock_digits.py render --font InterDisplay-Bold.ttf --style flip-dark --out /tmp/flip
-    python scripts/clock/clock_digits.py preview --dir /tmp/flip
+    python scripts/clock/clock_digits.py render --font InterDisplay-Bold.ttf --style flip-3d        # dark
+    python scripts/clock/clock_digits.py render --font InterDisplay-Bold.ttf --style flip-3d-light  # light
+    python scripts/clock/clock_digits.py render --font DejaVuSansCondensed-Bold.ttf --out /tmp/plain
+    python scripts/clock/clock_digits.py preview --dir /tmp/plain
     python scripts/clock/clock_digits.py embed
 
 Rules for hand-made PNGs: all ten digits of a size must have the same width
@@ -40,7 +42,9 @@ SIZES = {
     "quad": (880, 620),
 }
 GAP_RATIO = 0.04  # space between characters, relative to the digit width
-STYLES = ("plain", "flip-dark", "flip-light", "flip-3d")
+STYLES = ("plain", "flip-dark", "flip-light", "flip-3d", "flip-3d-light")
+# The digit sets the firmware switches between (left tap on the full screen clock)
+THEMES = ("dark", "light")
 
 # 4x4 ordered dither: the panel's 1-bit updates have no gray, so grays become fine dot patterns
 BAYER4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
@@ -75,7 +79,7 @@ class Geometry:
             gap = int(self.glyph_w * GAP_RATIO)
             self.digit_w, self.colon_w, self.h = self.glyph_w + gap, colon_glyph_w + 2 * gap, glyph_h
             self.card_w = self.card_h = 0
-        elif style == "flip-3d":
+        elif style.startswith("flip-3d"):
             # tall black cards in a gray ring with a shadow, a two-tone seam bar, no colon
             self.top = min(boxes[d][1] for d in "0123456789")
             self.glyph_h = max(boxes[d][3] for d in "0123456789") - self.top
@@ -107,7 +111,7 @@ class Geometry:
         d = ImageDraw.Draw(img)
         left, _, right, _ = glyph_box(self.font, ch)
         x = (w - (right - left)) // 2 - left  # centred in its cell
-        if self.style == "flip-3d":
+        if self.style.startswith("flip-3d"):
             return self.draw_3d(ch, w)
         if self.style == "plain" or ch == ":":
             y = -self.top if self.style == "plain" else (self.h - self.glyph_h) // 2 - self.top
@@ -141,15 +145,17 @@ class Geometry:
         d.rounded_rectangle((ring[0] + sh, ring[1] + sh, ring[2] + sh, ring[3] + sh), radius + r, fill=90)
         d.rounded_rectangle(ring, radius + r, fill=175)
         card = (ox + r, r, ox + r + self.card_w - 1, r + self.card_h - 1)
-        d.rounded_rectangle(card, radius, fill=0)
-        # the seam: a light line over a gray bar, across the card but not its ring
+        is_light = self.style == "flip-3d-light"
+        d.rounded_rectangle(card, radius, fill=255 if is_light else 0)
+        # the seam across the card but not its ring: a thin line over a gray bar
         light = max(2, int(self.card_h * 0.008))
         bar = max(3, int(self.card_h * 0.016))
         mid = r + self.card_h // 2 - (light + bar) // 2
-        d.rectangle((card[0], mid, card[2], mid + light - 1), fill=235)
-        d.rectangle((card[0], mid + light, card[2], mid + light + bar - 1), fill=120)
+        line_gray, bar_gray = (60, 170) if is_light else (235, 120)
+        d.rectangle((card[0], mid, card[2], mid + light - 1), fill=line_gray)
+        d.rectangle((card[0], mid + light, card[2], mid + light + bar - 1), fill=bar_gray)
         img = dither(img)
-        # the digit on top, crisp: white, but the seam runs through it
+        # the digit on top, crisp (white on the dark card, black on the light one), the seam through it
         mask = Image.new("L", (w, self.h), 0)
         left, _, right, _ = glyph_box(self.font, ch)
         tx = card[0] + (self.card_w - (right - left)) // 2 - left
@@ -157,7 +163,7 @@ class Geometry:
         ImageDraw.Draw(mask).text((tx, ty), ch, font=self.font, fill=255)
         mask = mask.point(lambda v: 255 if v >= 128 else 0)
         ImageDraw.Draw(mask).rectangle((card[0], mid, card[2], mid + light + bar - 1), fill=0)
-        img.paste(255, (0, 0), mask)
+        img.paste(0 if is_light else 255, (0, 0), mask)
         return img
 
 
@@ -176,10 +182,15 @@ def fit_font(path, style, max_w, max_h):
     return Geometry(ImageFont.truetype(path, best), style)
 
 
+def default_dir(style):
+    """Where a style goes by default: its theme's folder."""
+    return os.path.join(ASSETS, "light" if style.endswith("-light") else "dark")
+
+
 def render(args):
     for size, (max_w, max_h) in SIZES.items():
         geo = fit_font(args.font, args.style, max_w, max_h)
-        out_dir = os.path.join(args.out, size)
+        out_dir = os.path.join(args.out or default_dir(args.style), size)
         os.makedirs(out_dir, exist_ok=True)
         for ch, name in zip(CHARS, NAMES):
             geo.draw(ch).point(lambda v: 0 if v < 128 else 255).convert("1").save(
@@ -212,7 +223,7 @@ def preview(args):
         for g in glyphs:
             img.paste(g, (x, y))
             x += g.width
-        out = os.path.join(args.dir, f"preview_{size}.png")
+        out = os.path.join(args.preview_out, f"preview_{size}.png")
         img.save(out)
         shots.append(out)
     print("\n".join(shots))
@@ -235,7 +246,7 @@ def c_array(name, data):
 
 def embed(args):
     out = [
-        "// Generated by scripts/clock/clock_digits.py embed from assets/clock/*/*.png - do not edit.",
+        "// Generated by scripts/clock/clock_digits.py embed from assets/clock/*/*/*.png - do not edit.",
         "#pragma once",
         "",
         "#include <stdint.h>",
@@ -244,12 +255,12 @@ def embed(args):
         "",
     ]
     sets = []
-    for size in SIZES:
+    for theme, size in [(t, s) for t in THEMES for s in SIZES]:
         digit_size = None
         colon_size = None
         names = []
         for name in NAMES:
-            path = os.path.join(ASSETS, size, name + ".png")
+            path = os.path.join(ASSETS, theme, size, name + ".png")
             (w, h), data = load_png(path)
             if name == "colon":
                 colon_size = (w, h)
@@ -257,20 +268,26 @@ def embed(args):
                 digit_size = (w, h)
             elif digit_size != (w, h):
                 sys.exit(f"{path}: {w}x{h}, but the other digits are {digit_size[0]}x{digit_size[1]}")
-            ident = f"clock_png_{size}_{name}"
+            ident = f"clock_png_{theme}_{size}_{name}"
             out.append(c_array(ident, data))
             names.append(ident)
         if colon_size[1] != digit_size[1]:
-            sys.exit(f"{size}: the colon is {colon_size[1]} px high, the digits {digit_size[1]} px")
-        sets.append((size, digit_size, colon_size[0], names))
+            sys.exit(f"{theme}/{size}: the colon is {colon_size[1]} px high, the digits {digit_size[1]} px")
+        sets.append((f"{theme}_{size}", digit_size, colon_size[0], names))
 
-    for size, (dw, h), cw, names in sets:
-        out.append(f"static const ClockDigitSet clock_digits_{size} = {{")
+    for set_name, (dw, h), cw, names in sets:
+        out.append(f"static const ClockDigitSet clock_digits_{set_name} = {{")
         out.append(f"  {dw}, {cw}, {h},")
         out.append("  {" + ", ".join(names) + "},")
         out.append("  {" + ", ".join(f"sizeof({n})" for n in names) + "},")
         out.append("};")
         out.append("")
+    # [ClockTheme][ClockLayoutMode]: dark, light x full, quad
+    out.append("static const ClockDigitSet *const clock_digit_sets[2][2] = {")
+    for theme in THEMES:
+        out.append("  {" + ", ".join(f"&clock_digits_{theme}_{size}" for size in SIZES) + "},")
+    out.append("};")
+    out.append("")
     with open(HEADER, "w", newline="\n") as f:
         f.write("\n".join(out))
     print(f"wrote {HEADER}")
@@ -281,12 +298,15 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("render", help="draw the PNGs from a TrueType font")
     r.add_argument("--font", required=True, help="path to a .ttf/.otf file")
-    r.add_argument("--style", choices=STYLES, default="plain",
-                   help="plain digits, or each on a flip clock card: flip-dark (white on black) or flip-light")
-    r.add_argument("--out", default=ASSETS, help="where to write <size>/*.png (default: assets/clock)")
+    r.add_argument("--style", choices=STYLES, default="flip-3d",
+                   help="plain digits, or each on a flip clock card: flip-3d (the default, white on black, "
+                        "in a gray 3D border), flip-3d-light (black on white), flip-dark or flip-light (flat)")
+    r.add_argument("--out", help="where to write <size>/*.png (default: assets/clock/light for the -light "
+                                 "styles, else assets/clock/dark)")
     sub.add_parser("embed", help="write src/clock/clock_digits_data.h from the PNGs")
     p = sub.add_parser("preview", help="compose a digit set into full screen and quadrant screen images")
-    p.add_argument("--dir", default=ASSETS, help="the digit set (default: assets/clock)")
+    p.add_argument("--dir", default=os.path.join(ASSETS, "dark"), help="the digit set (default: assets/clock/dark)")
+    p.add_argument("--out", dest="preview_out", default=".", help="where to write the previews (default: here)")
     p.add_argument("--time", default="12:34", help="the time to show, HH:MM")
     args = parser.parse_args()
     {"render": render, "embed": embed, "preview": preview}[args.cmd](args)
